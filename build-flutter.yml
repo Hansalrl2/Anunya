@@ -1,0 +1,82 @@
+# =====================================================================
+# LETAKKAN FILE INI DI REPO GITHUB KAMU (config.build.githubOwner/githubRepo)
+# sebagai: .github/workflows/build-flutter.yml
+#
+# Ini yang beneran mengompilasi APK Flutter (panel gak punya Android SDK,
+# jadi kompilasi didelegasikan ke runner GitHub Actions yang gratis).
+# =====================================================================
+name: build-flutter
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'ID unik build dari bot'
+        required: true
+      build_type:
+        description: 'release atau debug'
+        required: true
+        default: 'release'
+      source_zip:
+        description: 'path zip project flutter di repo (hasil upload bot)'
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout branch build
+        uses: actions/checkout@v4
+
+      - name: Extract source project
+        run: |
+          mkdir -p project
+          unzip -q "${{ github.event.inputs.source_zip }}" -d project
+          if [ "$(ls project | wc -l)" -eq 1 ] && [ -d "project/$(ls project)" ]; then
+            mv project/*/* project/ 2>/dev/null || true
+          fi
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Flutter pub get
+        working-directory: project
+        run: flutter pub get
+
+      - name: Build APK (release)
+        if: ${{ github.event.inputs.build_type == 'release' }}
+        working-directory: project
+        run: flutter build apk --release
+
+      - name: Build APK (debug)
+        if: ${{ github.event.inputs.build_type == 'debug' }}
+        working-directory: project
+        run: flutter build apk --debug
+
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ github.event.inputs.build_id }}
+          path: project/build/app/outputs/flutter-apk/*.apk
+          retention-days: 3
+
+      - name: Cleanup source zip dari repo
+        if: always()
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          rm -f "${{ github.event.inputs.source_zip }}"
+          git add -A
+          git commit -m "cleanup: hapus source build ${{ github.event.inputs.build_id }}" || true
+          git push || true
